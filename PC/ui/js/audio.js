@@ -25,6 +25,8 @@
     lastError: null,
     onFrame: null,
     onLevel: null,
+    /** Analysis tap: receives every 100 ms Int16 frame (spec v1.4.0 §1, in-memory only). */
+    onPcm: null,
     pending: new Float32Array(0),
     levelAcc: 0,
     levelCount: 0,
@@ -102,6 +104,15 @@
       }
     }
 
+    // Analysis tap (v1.4.0): a fresh Int16Array per 100 ms frame, so callers may keep the view.
+    if (audio.onPcm) {
+      try {
+        audio.onPcm(pcm);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
     if (!audio.transmitting || !audio.onFrame) return;
     audio.onFrame(bytesToBase64(new Uint8Array(pcm.buffer)));
   }
@@ -137,6 +148,7 @@
     const options = opts || {};
     audio.onFrame = options.onFrame || null;
     audio.onLevel = options.onLevel || null;
+    audio.onPcm = options.onPcm || null;
     audio.gain = options.gain == null ? 1 : options.gain;
     audio.muted = false;
     audio.lastError = null;
@@ -229,6 +241,7 @@
     audio.transmitting = false;
     audio.onFrame = null;
     audio.onLevel = null;
+    audio.onPcm = null;
     try {
       if (audio.node) audio.node.disconnect();
     } catch (_) {}

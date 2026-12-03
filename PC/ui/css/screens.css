@@ -1057,3 +1057,195 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ---------------------------------------------------------------- v1.4.0 speech analysis */
+
+.setting-note {
+  padding: 10px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+}
+
+.analysis-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.analysis-head .section-title {
+  color: var(--text);
+}
+.analysis-head .pill {
+  margin-left: auto;
+}
+.analysis-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 14px;
+}
+.analysis-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.analysis-turn-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.analysis-turn-index {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.analysis-turn-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+.analysis-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.analysis-scores {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.score-box {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+.score-box .score-value {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.score-box .score-label {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.score-box.good .score-value {
+  color: #10b981;
+}
+.score-box.ok .score-value {
+  color: #f59e0b;
+}
+.score-box.bad .score-value {
+  color: #ef4444;
+}
+.analysis-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  line-height: 1.7;
+  font-size: 14px;
+}
+.aw {
+  padding: 0 4px;
+  border-radius: 6px;
+}
+.aw.good {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+}
+.aw.ok {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+.aw.bad {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+  text-decoration: underline wavy rgba(239, 68, 68, 0.5);
+  text-underline-offset: 3px;
+}
+.analysis-grammar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ag-item {
+  padding: 8px 12px;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-3);
+}
+.ag-item.sev-2 {
+  border-left-color: #f59e0b;
+}
+.ag-item.sev-3 {
+  border-left-color: #ef4444;
+}
+.ag-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  font-size: 13.5px;
+}
+.ag-original {
+  color: #ef4444;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.ag-arrow {
+  color: var(--text-faint);
+}
+.ag-corrected {
+  color: #10b981;
+  font-weight: 600;
+}
+.ag-exp {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.analysis-error,
+.analysis-asr {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #ef4444;
+}
+.analysis-error svg,
+.analysis-asr svg {
+  flex: none;
+  margin-top: 2px;
+}
+.analysis-asr {
+  color: var(--text-dim);
+}
+.analysis-running {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 4px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.analysis-summary {
+  padding: 10px 2px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-dim);
+}

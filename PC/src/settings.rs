@@ -61,6 +61,22 @@ pub struct Settings {
     pub clone_endpoint: String,
     /// Locally cached cloned voices, see spec §4.
     pub cloned_voices: Vec<ClonedVoice>,
+    /// Speech analysis (spec v1.4.0 §2). Everything is optional; the defaults keep the pre-1.4.0
+    /// behaviour (no analysis, no extra network requests).
+    pub asr_enabled: bool,
+    pub asr_endpoint: String,
+    pub asr_model: String,
+    /// Empty means "reuse `api_key`" (spec §2).
+    pub asr_key: String,
+    pub grammar_enabled: bool,
+    /// `off` | `azure` | `aliyun`
+    pub pron_provider: String,
+    pub azure_key: String,
+    pub azure_region: String,
+    pub aliyun_app_key: String,
+    pub aliyun_access_key_id: String,
+    pub aliyun_access_key_secret: String,
+    pub aliyun_region: String,
     /// "AUTO" | "PTT"
     pub vad_mode: String,
     pub vad_threshold: f32,
@@ -110,6 +126,18 @@ impl Default for Settings {
             voice: "Tina".into(),
             clone_endpoint: DEFAULT_CLONE_ENDPOINT.into(),
             cloned_voices: Vec::new(),
+            asr_enabled: false,
+            asr_endpoint: String::new(),
+            asr_model: "whisper-1".into(),
+            asr_key: String::new(),
+            grammar_enabled: false,
+            pron_provider: "off".into(),
+            azure_key: String::new(),
+            azure_region: "eastasia".into(),
+            aliyun_app_key: String::new(),
+            aliyun_access_key_id: String::new(),
+            aliyun_access_key_secret: String::new(),
+            aliyun_region: "cn-shanghai".into(),
             vad_mode: "AUTO".into(),
             vad_threshold: 0.5,
             silence_ms: 600,
@@ -206,4 +234,57 @@ pub fn save(app: &tauri::AppHandle, settings: &Settings) -> Result<(), String> {
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_file_from_before_v14_still_loads() {
+        // The pre-1.4.0 shape has none of the analysis keys; serde default must fill them in so the
+        // app keeps the previous behaviour with zero extra requests (spec §9).
+        let raw = r#"{
+            "apiKey": "sk-old",
+            "rtEndpoint": "wss://realtime.example/v1",
+            "rtModel": "model",
+            "flavor": "QWEN",
+            "textEndpoint": "https://text.example/v1/chat/completions",
+            "textModel": "text",
+            "voice": "Tina"
+        }"#;
+        let settings: Settings = serde_json::from_str(raw).unwrap();
+        assert_eq!(settings.api_key, "sk-old");
+        assert!(!settings.asr_enabled);
+        assert!(!settings.grammar_enabled);
+        assert_eq!(settings.pron_provider, "off");
+        assert_eq!(settings.asr_model, "whisper-1");
+        assert_eq!(settings.azure_region, "eastasia");
+        assert_eq!(settings.aliyun_region, "cn-shanghai");
+        assert!(settings.asr_key.is_empty());
+    }
+
+    #[test]
+    fn analysis_settings_use_camel_case_names() {
+        let value = serde_json::to_value(Settings::default()).unwrap();
+        for key in [
+            "asrEnabled",
+            "asrEndpoint",
+            "asrModel",
+            "asrKey",
+            "grammarEnabled",
+            "pronProvider",
+            "azureKey",
+            "azureRegion",
+            "aliyunAppKey",
+            "aliyunAccessKeyId",
+            "aliyunAccessKeySecret",
+            "aliyunRegion",
+        ] {
+            assert!(value.get(key).is_some(), "missing settings key {key}");
+        }
+        let back: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(back.pron_provider, "off");
+        assert!(!back.asr_enabled);
+    }
 }

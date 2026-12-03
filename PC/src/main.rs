@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analysis;
 mod net;
 mod realtime;
 mod sessions;
@@ -89,9 +90,46 @@ async fn sessions_search(app: AppHandle, query: String) -> Vec<sessions::SearchH
         .unwrap_or_default()
 }
 
+/// Runs the post-session speech analysis off the UI thread (spec v1.4.0 §1). Audio arrives as
+/// in-memory PCM base64 and is never written to disk.
 #[tauri::command]
-fn session_export_text(app: AppHandle, id: String) -> Result<String, String> {
-    let session = sessions::load(&app, &id).ok_or("session not found")?;
+async fn analysis_run(
+    app: AppHandle,
+    session_id: String,
+    language: String,
+    turns: Vec<analysis::TurnInput>,
+) -> analysis::AnalysisReport {
+    tauri::async_runtime::spawn_blocking(move || {
+        analysis::run(&app, &session_id, &language, turns)
+    })
+    .await
+    .unwrap_or_else(|_| analysis::AnalysisReport {
+        status: "partial".into(),
+        created_at: sessions::now_ms(),
+        turns: Vec::new(),
+        summary: None,
+        grammar_error: Some("analysis task failed".into()),
+    })
+}
+
+#[tauri::command]
+fn session_attach_analysis(
+    app: AppHandle,
+    id: String,
+    analysis_report: analysis::AnalysisReport,
+) -> Result<(), String> {
+    sessions::attach_analysis(&app, &id, analysis_report)
+}
+
+#[tauri::command]
+async fn analysis_test_asr(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || analysis::test_asr(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn session_export_text(app: AppHandle, id: String) -> Result<String, String> {    let session = sessions::load(&app, &id).ok_or("session not found")?;
     Ok(sessions::export_text(&session))
 }
 
@@ -250,6 +288,9 @@ fn main() {
             sessions_delete_all,
             sessions_stats,
             sessions_search,
+            analysis_run,
+            session_attach_analysis,
+            analysis_test_asr,
             session_export_text,
             sessions_export_all,
             write_export,

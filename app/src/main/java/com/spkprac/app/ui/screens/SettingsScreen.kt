@@ -17,14 +17,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +45,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,7 @@ import com.spkprac.app.data.AudioRoute
 import com.spkprac.app.data.CaptionSize
 import com.spkprac.app.data.ClonedVoice
 import com.spkprac.app.data.Languages
+import com.spkprac.app.data.PronProviders
 import com.spkprac.app.data.ProtocolFlavor
 import com.spkprac.app.data.SessionRepo
 import com.spkprac.app.data.SettingsRepository
@@ -84,20 +88,49 @@ import com.spkprac.app.ui.components.SectionCard
 import com.spkprac.app.ui.components.SegmentedSelector
 import com.spkprac.app.ui.components.SwitchRow
 import com.spkprac.app.ui.components.UpdateDialog
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Base64
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 
 /* --------------------------------------------------------------- drafts */
+
+/**
+ * How long a text field must stay unchanged before it is written to DataStore. Long enough that
+ * normal typing and IME composition coalesce into one commit, short enough to feel immediate.
+ */
+private const val WRITE_DEBOUNCE_MS = 400L
+
+/**
+ * Outlives the settings composable, so the final flush of a text field still lands after navigation
+ * cancels every composition-scoped coroutine. Writes are idempotent DataStore commits.
+ */
+private val settingsWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /**
  * A text field value that survives recomposition but is *not* reset when the settings
@@ -395,6 +428,8 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            AnalysisSettingsSection(settings = settings, repo = repo)
 
             SectionCard(stringResource(R.string.sec_audio_display), icon = Icons.AutoMirrored.Filled.VolumeUp) {
                 SliderRow(
@@ -761,6 +796,524 @@ private fun ApiSection(
         }
     }
 }
+
+/* ------------------------------------------------------ speech analysis */
+
+/**
+ * The v1.4.0「语音分析」group: dedicated ASR, grammar checking and pronunciation assessment
+ * (spec §8.1). Every stage is optional; turning one off removes its fields and guarantees the
+ * analysis engine sends no request for it.
+ */
+@Composable
+private fun AnalysisSettingsSection(settings: AppSettings, repo: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+
+    val asrEndpointDraft = rememberDraft(settings.asrEndpoint)
+    val asrModelDraft = rememberDraft(settings.asrModel)
+    val asrKeyDraft = rememberDraft(settings.asrKey)
+    val azureKeyDraft = rememberDraft(settings.azureKey)
+    val azureRegionDraft = rememberDraft(settings.azureRegion)
+    val appKeyDraft = rememberDraft(settings.aliyunAppKey)
+    val akIdDraft = rememberDraft(settings.aliyunAccessKeyId)
+    val akSecretDraft = rememberDraft(settings.aliyunAccessKeySecret)
+    val aliyunRegionDraft = rememberDraft(settings.aliyunRegion)
+
+    var asrTesting by remember { mutableStateOf(false) }
+    var asrResult by remember { mutableStateOf<TestResult?>(null) }
+    var azureTesting by remember { mutableStateOf(false) }
+    var azureResult by remember { mutableStateOf<TestResult?>(null) }
+    var aliyunTesting by remember { mutableStateOf(false) }
+    var aliyunResult by remember { mutableStateOf<TestResult?>(null) }
+
+    val provider = PronProviders.normalize(settings.pronProvider)
+    // Resolved up front: DropdownField's optionLabel is a plain (non-@Composable) lambda.
+    val providerLabels = mapOf(
+        PronProviders.OFF to stringResource(R.string.ana_pron_off),
+        PronProviders.AZURE to stringResource(R.string.ana_pron_azure),
+        PronProviders.ALIYUN to stringResource(R.string.ana_pron_aliyun)
+    )
+
+    SectionCard(stringResource(R.string.ana_sec_title), icon = Icons.Default.Analytics) {
+        Text(
+            stringResource(R.string.ana_sec_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        /* ---------------- speech recognition (ASR) ---------------- */
+        SubHeading(stringResource(R.string.ana_asr_section))
+        SwitchRow(
+            title = stringResource(R.string.ana_asr_enabled),
+            subtitle = stringResource(R.string.ana_asr_enabled_desc),
+            checked = settings.asrEnabled,
+            onCheckedChange = { scope.launch { repo.setAsrEnabled(it) } }
+        )
+        if (settings.asrEnabled) {
+            DraftTextField(
+                label = stringResource(R.string.ana_asr_endpoint),
+                draft = asrEndpointDraft,
+                commit = repo::setAsrEndpoint,
+                supportingText = stringResource(R.string.ana_asr_endpoint_hint)
+            )
+            DraftTextField(
+                label = stringResource(R.string.ana_asr_model),
+                draft = asrModelDraft,
+                commit = repo::setAsrModel,
+                supportingText = stringResource(R.string.ana_asr_model_hint)
+            )
+            DraftTextField(
+                label = stringResource(R.string.ana_asr_key),
+                draft = asrKeyDraft,
+                commit = repo::setAsrKey,
+                password = true,
+                supportingText = stringResource(R.string.ana_asr_key_hint)
+            )
+            ProbeTestRow(
+                running = asrTesting,
+                result = asrResult,
+                onTest = {
+                    asrTesting = true
+                    asrResult = null
+                    scope.launch {
+                        asrResult = probeAsr(
+                            endpointRaw = asrEndpointDraft.value,
+                            key = asrKeyDraft.value.ifBlank { settings.apiKey },
+                            model = asrModelDraft.value
+                        )
+                        asrTesting = false
+                    }
+                }
+            )
+        }
+
+        /* ---------------- grammar ---------------- */
+        SubHeading(stringResource(R.string.ana_grammar_section))
+        SwitchRow(
+            title = stringResource(R.string.ana_grammar_enabled),
+            subtitle = stringResource(R.string.ana_grammar_desc),
+            checked = settings.grammarEnabled,
+            onCheckedChange = { scope.launch { repo.setGrammarEnabled(it) } }
+        )
+
+        /* ---------------- pronunciation assessment ---------------- */
+        SubHeading(stringResource(R.string.ana_pron_section))
+        DropdownField(
+            label = stringResource(R.string.ana_pron_provider),
+            options = PronProviders.values,
+            selected = provider,
+            optionLabel = { providerLabels[it] ?: it },
+            onSelect = { scope.launch { repo.setPronProvider(it) } }
+        )
+        if (provider != PronProviders.OFF) {
+            Text(
+                stringResource(R.string.ana_pron_limit_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        when (provider) {
+            PronProviders.AZURE -> {
+                DraftTextField(
+                    label = stringResource(R.string.ana_azure_key),
+                    draft = azureKeyDraft,
+                    commit = repo::setAzureKey,
+                    password = true
+                )
+                DraftTextField(
+                    label = stringResource(R.string.ana_azure_region),
+                    draft = azureRegionDraft,
+                    commit = repo::setAzureRegion,
+                    supportingText = stringResource(R.string.ana_azure_region_hint)
+                )
+                ProbeTestRow(
+                    running = azureTesting,
+                    result = azureResult,
+                    onTest = {
+                        azureTesting = true
+                        azureResult = null
+                        scope.launch {
+                            azureResult = probeAzure(
+                                key = azureKeyDraft.value,
+                                region = azureRegionDraft.value
+                            )
+                            azureTesting = false
+                        }
+                    }
+                )
+            }
+
+            PronProviders.ALIYUN -> {
+                DraftTextField(
+                    label = stringResource(R.string.ana_aliyun_appkey),
+                    draft = appKeyDraft,
+                    commit = repo::setAliyunAppKey
+                )
+                DraftTextField(
+                    label = stringResource(R.string.ana_aliyun_ak_id),
+                    draft = akIdDraft,
+                    commit = repo::setAliyunAccessKeyId,
+                    password = true
+                )
+                DraftTextField(
+                    label = stringResource(R.string.ana_aliyun_ak_secret),
+                    draft = akSecretDraft,
+                    commit = repo::setAliyunAccessKeySecret,
+                    password = true
+                )
+                DraftTextField(
+                    label = stringResource(R.string.ana_aliyun_region),
+                    draft = aliyunRegionDraft,
+                    commit = repo::setAliyunRegion,
+                    supportingText = stringResource(R.string.ana_aliyun_region_hint)
+                )
+                Text(
+                    stringResource(R.string.ana_aliyun_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ProbeTestRow(
+                    running = aliyunTesting,
+                    result = aliyunResult,
+                    onTest = {
+                        aliyunTesting = true
+                        aliyunResult = null
+                        scope.launch {
+                            aliyunResult = probeAliyun(
+                                accessKeyId = akIdDraft.value,
+                                accessKeySecret = akSecretDraft.value,
+                                region = aliyunRegionDraft.value
+                            )
+                            aliyunTesting = false
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** Sub-heading inside a [SectionCard], exposed as a real heading to TalkBack's heading navigation. */
+@Composable
+private fun SubHeading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .semantics { heading() }
+    )
+}
+
+/**
+ * A text field bound to a [Draft]: the on-screen value never follows the settings flow, so a
+ * DataStore round-trip cannot reset the IME's composing state (see [Draft]).
+ *
+ * Writes are debounced rather than fired per keystroke — typing a 60-character endpoint used to mean
+ * 60 DataStore commits. The final value still lands as soon as the user stops typing for [WRITE_DEBOUNCE_MS],
+ * and [Draft.touched] keeps the initial composition from writing the stored value straight back.
+ */
+@Composable
+private fun DraftTextField(
+    label: String,
+    draft: Draft,
+    commit: suspend (String) -> Unit,
+    singleLine: Boolean = true,
+    password: Boolean = false,
+    supportingText: String? = null
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(draft.value, draft.touched) {
+        if (!draft.touched) return@LaunchedEffect
+        val pending = draft.value
+        delay(WRITE_DEBOUNCE_MS)
+        if (pending == draft.value) commit(pending)
+    }
+    // Leaving the screen must not drop the last edit: flush whatever is newer than the stored value.
+    // A composition scope would already be cancelled during dispose, so use the ViewModel store's
+    // scope, which outlives the composable.
+    val latestDraft by rememberUpdatedState(draft)
+    val latestCommit by rememberUpdatedState(commit)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestDraft.touched) {
+                settingsWriteScope.launch { latestCommit(latestDraft.value) }
+            }
+        }
+    }
+    val trailingIcon: (@Composable () -> Unit)? = if (password) {
+        {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = stringResource(
+                        if (visible) R.string.a11y_hide_key else R.string.a11y_show_key
+                    )
+                )
+            }
+        }
+    } else {
+        null
+    }
+    LabeledTextField(
+        label = label,
+        value = draft.value,
+        onValueChange = {
+            draft.value = it
+            draft.touched = true
+        },
+        singleLine = singleLine,
+        password = password && !visible,
+        trailing = trailingIcon,
+        supportingText = supportingText
+    )
+}
+
+/** "测试连接" button plus its inline, colour-coded result (spec §8.1). */
+@Composable
+private fun ProbeTestRow(running: Boolean, result: TestResult?, onTest: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(enabled = !running, onClick = onTest) {
+            Text(
+                stringResource(
+                    if (running) R.string.ana_testing else R.string.ana_test_button
+                )
+            )
+        }
+        if (running) {
+            Spacer(Modifier.width(12.dp))
+            CircularProgressIndicator(
+                Modifier
+                    .height(18.dp)
+                    .width(18.dp),
+                strokeWidth = 2.dp
+            )
+        } else if (result != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = probeText(result),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (result is TestResult.Ok) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            )
+        }
+    }
+}
+
+/** Human-readable, localised rendering of a probe outcome. */
+@Composable
+private fun probeText(result: TestResult): String = when (result) {
+    is TestResult.Ok -> stringResource(R.string.ana_test_ok)
+    is TestResult.Auth -> stringResource(R.string.ana_test_unauthorized)
+    is TestResult.Timeout -> stringResource(R.string.ana_test_timeout)
+    is TestResult.Failed -> result.message?.let {
+        stringResource(R.string.ana_test_failed_fmt, it)
+    } ?: stringResource(R.string.ana_test_not_configured)
+}
+
+/* ---------------------------------------------------- analysis probes */
+
+/**
+ * Shared client for the settings-page probes. Unlike the realtime diagnostics below (which spin up a
+ * throwaway client), these are plain HTTP calls: one long-lived client keeps the connection pool
+ * warm, and OkHttp reaps its idle threads on its own.
+ */
+private val probeClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+}
+
+/**
+ * Uploads 0.2 s of silence to the configured transcription endpoint. A 2xx answer means the URL,
+ * the bearer key and the model name were all accepted — we are not interested in the transcript.
+ */
+private suspend fun probeAsr(endpointRaw: String, key: String, model: String): TestResult =
+    withContext(Dispatchers.IO) {
+        val url = resolveAsrEndpoint(endpointRaw)
+        if (url.isEmpty() || key.isBlank()) return@withContext TestResult.Failed(null)
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "probe.wav", silentWav().toRequestBody(WAV_MEDIA_TYPE))
+            .addFormDataPart("model", model.ifBlank { "whisper-1" })
+            .addFormDataPart("response_format", "json")
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $key")
+            .post(body)
+            .build()
+        executeProbe(request)
+    }
+
+/**
+ * Sends one second of silence to Azure's short-audio recognition endpoint. The subscription key and
+ * the region are validated by the service before the audio is even looked at, so a 2xx (even with
+ * `RecognitionStatus: NoMatch`) proves the configuration works.
+ */
+private suspend fun probeAzure(key: String, region: String): TestResult =
+    withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext TestResult.Failed(null)
+        val azureRegion = region.trim().ifBlank { "eastasia" }
+        val assessment = """{"ReferenceText":"hello","GradingSystem":"HundredMark",""" +
+            """"Granularity":"Word","Dimension":"Comprehensive","EnableMiscue":false}"""
+        val header = Base64.getEncoder()
+            .encodeToString(assessment.toByteArray(Charsets.UTF_8))
+        val url = "https://$azureRegion.stt.speech.microsoft.com/speech/recognition/" +
+            "conversation/cognitiveservices/v1?language=en-US&format=detailed"
+        val request = Request.Builder()
+            .url(url)
+            .header("Ocp-Apim-Subscription-Key", key)
+            .header("Content-Type", "audio/wav; codecs=audio/pcm; samplerate=16000")
+            .header("Pronunciation-Assessment", header)
+            .post(silentWav(durationMs = 1000).toRequestBody(WAV_MEDIA_TYPE))
+            .build()
+        executeProbe(request)
+    }
+
+/**
+ * Validates Alibaba Cloud credentials by requesting an NLS token (`CreateToken`, RPC signature).
+ * Issuing a token exercises exactly the AccessKeyId/Secret/region triple the assessment needs.
+ */
+private suspend fun probeAliyun(
+    accessKeyId: String,
+    accessKeySecret: String,
+    region: String
+): TestResult = withContext(Dispatchers.IO) {
+    if (accessKeyId.isBlank() || accessKeySecret.isBlank()) {
+        return@withContext TestResult.Failed(null)
+    }
+    val aliyunRegion = region.trim().ifBlank { "cn-shanghai" }
+    val params = sortedMapOf(
+        "AccessKeyId" to accessKeyId,
+        "Action" to "CreateToken",
+        "Format" to "JSON",
+        "RegionId" to aliyunRegion,
+        "SignatureMethod" to "HMAC-SHA1",
+        "SignatureNonce" to UUID.randomUUID().toString(),
+        "SignatureVersion" to "1.0",
+        "Timestamp" to iso8601Utc(),
+        "Version" to "2019-02-28"
+    )
+    val canonical = params.entries.joinToString("&") { (k, v) ->
+        "${percentEncode(k)}=${percentEncode(v)}"
+    }
+    val signature = try {
+        hmacSha1Base64(
+            "$accessKeySecret&",
+            "GET&${percentEncode("/")}&${percentEncode(canonical)}"
+        )
+    } catch (e: Exception) {
+        return@withContext TestResult.Failed(e.message ?: e.javaClass.simpleName)
+    }
+    val url = "https://nls-meta.$aliyunRegion.aliyuncs.com/?$canonical" +
+        "&Signature=${percentEncode(signature)}"
+    val result = executeProbe(Request.Builder().url(url).get().build())
+    // Aliyun reports bad credentials as an HTTP 400 JSON body, not as 401.
+    if (result is TestResult.Failed) {
+        val message = result.message.orEmpty()
+        val authFailure = listOf(
+            "InvalidAccessKeyId", "SignatureDoesNotMatch", "Forbidden", "Unauthorized"
+        ).any { message.contains(it, ignoreCase = true) }
+        if (authFailure) return@withContext TestResult.Auth
+    }
+    result
+}
+
+/** Runs one probe request and classifies the outcome; never throws. */
+private fun executeProbe(request: Request): TestResult = try {
+    probeClient.newCall(request).execute().use { response ->
+        val text = response.body?.string().orEmpty()
+        when {
+            response.isSuccessful -> TestResult.Ok
+            response.code == 401 || response.code == 403 -> TestResult.Auth
+            else -> TestResult.Failed("HTTP ${response.code}${bodySnippet(text)}")
+        }
+    }
+} catch (e: InterruptedIOException) {
+    // OkHttp surfaces both SocketTimeoutException and a whole-call timeout as this type.
+    TestResult.Timeout
+} catch (e: IOException) {
+    TestResult.Failed(e.message ?: e.javaClass.simpleName)
+}
+
+/** Short, single-line excerpt of an error body so the reason actually fits on screen. */
+private fun bodySnippet(text: String): String {
+    val flat = text.replace(Regex("\\s+"), " ").trim()
+    return if (flat.isEmpty()) "" else ": ${flat.take(140)}"
+}
+
+/** Full `.../audio/transcriptions` URLs pass through; a bare base gets the documented suffix. */
+private fun resolveAsrEndpoint(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.contains("/audio/transcriptions")) return trimmed
+    return trimmed.trimEnd('/') + "/audio/transcriptions"
+}
+
+private val WAV_MEDIA_TYPE = "audio/wav".toMediaType()
+
+/** Canonical 44-byte-header RIFF/WAVE carrying [durationMs] of digital silence at 16 kHz mono 16-bit. */
+private fun silentWav(durationMs: Int = 200, sampleRate: Int = 16_000): ByteArray {
+    val samples = sampleRate * durationMs / 1000
+    val dataSize = samples * 2
+    val out = ByteArrayOutputStream(44 + dataSize)
+    fun le32(value: Int) {
+        out.write(value and 0xFF)
+        out.write((value shr 8) and 0xFF)
+        out.write((value shr 16) and 0xFF)
+        out.write((value shr 24) and 0xFF)
+    }
+
+    fun le16(value: Int) {
+        out.write(value and 0xFF)
+        out.write((value shr 8) and 0xFF)
+    }
+
+    out.write("RIFF".toByteArray(Charsets.US_ASCII))
+    le32(36 + dataSize)
+    out.write("WAVE".toByteArray(Charsets.US_ASCII))
+    out.write("fmt ".toByteArray(Charsets.US_ASCII))
+    le32(16)
+    le16(1) // PCM
+    le16(1) // mono
+    le32(sampleRate)
+    le32(sampleRate * 2) // byte rate
+    le16(2) // block align
+    le16(16) // bits per sample
+    out.write("data".toByteArray(Charsets.US_ASCII))
+    le32(dataSize)
+    repeat(dataSize) { out.write(0) }
+    return out.toByteArray()
+}
+
+/** Alibaba Cloud RPC percent-encoding (RFC 3986: space→%20, `*`→%2A, `~` stays literal). */
+private fun percentEncode(value: String): String =
+    URLEncoder.encode(value, "UTF-8")
+        .replace("+", "%20")
+        .replace("*", "%2A")
+        .replace("%7E", "~")
+
+private fun hmacSha1Base64(secret: String, data: String): String {
+    val mac = Mac.getInstance("HmacSHA1")
+    mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA1"))
+    return Base64.getEncoder().encodeToString(mac.doFinal(data.toByteArray(Charsets.UTF_8)))
+}
+
+private fun iso8601Utc(): String =
+    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        .apply { timeZone = TimeZone.getTimeZone("UTC") }
+        .format(Date())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

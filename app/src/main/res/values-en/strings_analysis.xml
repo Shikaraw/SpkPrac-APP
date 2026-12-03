@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v1.4.0 voice analysis: engine-side text (settings/detail UI copy lives in the UI owner's files) -->
+
+    <!-- per-turn failure reasons persisted into the analysis JSON -->
+    <string name="analysis_err_no_audio">No audio available for this turn</string>
+    <string name="analysis_err_asr_endpoint_missing">Speech recognition endpoint is not configured</string>
+    <string name="analysis_err_asr_key_missing">No speech recognition key (and no API key) configured</string>
+    <string name="analysis_err_grammar_unavailable">Text model is not configured; grammar check skipped</string>
+    <string name="analysis_err_grammar_parse_failed">Grammar check returned a response that is not valid JSON</string>
+    <string name="analysis_err_pron_unavailable">Pronunciation assessment provider is disabled</string>
+    <string name="analysis_err_azure_key_missing">Azure subscription key is not configured</string>
+    <string name="analysis_err_aliyun_config_missing">Aliyun assessment needs AppKey, AccessKeyId and AccessKeySecret</string>
+    <string name="analysis_err_aliyun_auth_failed">Aliyun assessment authentication failed: %1$s</string>
+    <string name="analysis_err_aliyun_unavailable">Aliyun assessment is unavailable: credentials are valid, but this build does not implement the Aliyun NLS assessment channel</string>
+    <string name="analysis_err_audio_too_long">Audio exceeds 30 seconds; pronunciation assessment skipped</string>
+    <string name="analysis_err_network">Network error: %1$s</string>
+    <string name="analysis_err_provider">Assessment service error: %1$s</string>
+
+    <!-- analysis summary line -->
+    <string name="analysis_summary_format">Avg pronunciation %1$s · Avg speed %2$d %3$s/min · %4$d pauses</string>
+    <string name="analysis_summary_no_pron">Avg speed %1$d %2$s/min · %3$d pauses</string>
+    <string name="analysis_summary_unit_words">words</string>
+    <string name="analysis_summary_unit_chars">chars</string>
+    <string name="analysis_summary_score_none">—</string>
+</resources>

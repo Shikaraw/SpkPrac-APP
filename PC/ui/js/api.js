@@ -55,6 +55,18 @@
           autoCheckUpdate: true,
           updateProxy: true,
           lastUpdateCheckAt: 0,
+          asrEnabled: false,
+          asrEndpoint: "",
+          asrModel: "whisper-1",
+          asrKey: "",
+          grammarEnabled: false,
+          pronProvider: "off",
+          azureKey: "",
+          azureRegion: "eastasia",
+          aliyunAppKey: "",
+          aliyunAccessKeyId: "",
+          aliyunAccessKeySecret: "",
+          aliyunRegion: "cn-shanghai",
         })
     );
 
@@ -87,6 +99,63 @@
   }
 
   const now = Date.now();
+
+  /** Deterministic browser-preview replacement for the Rust analysis engine. */
+  function mockAnalysisReport(turns) {
+    const list = (turns || []).map((turn, index) => {
+      const text = String(turn.text || "");
+      const words = text
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 6)
+        .map((word, wordIndex) => ({
+          word: word.replace(/[^\w']/g, ""),
+          score: [92, 74, 58, 88, 96, 81][wordIndex % 6],
+          errorType: wordIndex === 2 ? "Mispronunciation" : "None",
+        }));
+      const hasIssue = index === 0;
+      return {
+        turn: turn.turn || index + 1,
+        text,
+        asrText: index === 0 ? text : null,
+        grammar: hasIssue
+          ? [
+              {
+                turn: index + 1,
+                original: "I go to school yesterday",
+                corrected: "I went to school yesterday",
+                type: "tense",
+                explanation: "“yesterday” 表示过去，动词要用过去式 went。",
+                severity: 2,
+              },
+            ]
+          : [],
+        pron: {
+          provider: "azure",
+          overall: 86,
+          accuracy: 84,
+          fluency: 90,
+          completeness: 100,
+          words,
+        },
+        durationMs: 3200 + index * 900,
+        wpm: 118,
+        unit: "words",
+        pauseCount: 1,
+        pauseMs: 460,
+        fillerCount: index === 1 ? 1 : 0,
+        asrError: null,
+        pronError: null,
+      };
+    });
+    return {
+      status: list.length ? "done" : "partial",
+      createdAt: Date.now(),
+      turns: list,
+      summary: null,
+      grammarError: null,
+    };
+  }
   const sample = [
     {
       meta: {
@@ -108,6 +177,70 @@
         content:
           "## 总体表现\n本次对话表达清晰、流利度不错，点餐场景用语基本准确。\n\n## 语法与用词问题\n- *how much is the total* → **how much is it in total**\n- *I want to order* 语气略直，可用 **I'd like to order**\n\n## 更地道的表达\n- **Could I get a coffee with milk, please?**\n- **What's the total?**\n\n## 下次练习建议\n- 多做数字与价格表达练习\n- 尝试加入礼貌用语",
         generatedAt: now - 3600_000 * 4,
+      },
+      analysis: {
+        status: "partial",
+        createdAt: now - 3600_000 * 4,
+        turns: [
+          {
+            turn: 1,
+            text: "I want to order a coffee and a croissant.",
+            asrText: "I want to order a coffee and a croissant.",
+            grammar: [
+              {
+                turn: 1,
+                original: "I want to order",
+                corrected: "I'd like to order",
+                type: "word_choice",
+                explanation: "点餐时 “I'd like to…” 比 “I want to…” 更礼貌自然。",
+                severity: 1,
+              },
+            ],
+            pron: {
+              provider: "azure",
+              overall: 88,
+              accuracy: 85,
+              fluency: 92,
+              completeness: 100,
+              words: [
+                { word: "I", score: 98, errorType: "None" },
+                { word: "want", score: 91, errorType: "None" },
+                { word: "to", score: 84, errorType: "None" },
+                { word: "order", score: 62, errorType: "Mispronunciation" },
+                { word: "a", score: 96, errorType: "None" },
+                { word: "coffee", score: 79, errorType: "None" },
+                { word: "and", score: 95, errorType: "None" },
+                { word: "a", score: 97, errorType: "None" },
+                { word: "croissant", score: 58, errorType: "Mispronunciation" },
+              ],
+            },
+            durationMs: 4120,
+            wpm: 116,
+            unit: "words",
+            pauseCount: 1,
+            pauseMs: 420,
+            fillerCount: 0,
+            asrError: null,
+            pronError: null,
+          },
+          {
+            turn: 2,
+            text: "With milk please. And how much is the total?",
+            asrText: null,
+            grammar: [],
+            pron: null,
+            durationMs: 34700,
+            wpm: 104,
+            unit: "words",
+            pauseCount: 2,
+            pauseMs: 910,
+            fillerCount: 1,
+            asrError: "HTTP 401: invalid api key",
+            pronError: "audio_too_long",
+          },
+        ],
+        summary: null,
+        grammarError: null,
       },
     },
     {
@@ -225,6 +358,18 @@
         })
         .filter(Boolean);
     },
+    // Browser-preview stand-in for the Rust speech-analysis engine (spec v1.4.0).
+    analysis_run: ({ turns }) => mockAnalysisReport(turns),
+    session_attach_analysis: ({ id, analysisReport }) => {
+      const stored = mockSessions();
+      const found = stored.find((session) => session.meta.id === id);
+      if (found) {
+        found.analysis = analysisReport;
+        localStorage.setItem(MOCK_SESSIONS, JSON.stringify(stored));
+      }
+      return null;
+    },
+    analysis_test_asr: () => "ok (mock ASR)",
     sessions_export_all: () => "# mock export\n",
     session_export_text: ({ id }) => {
       const s = (mockSessions().length ? mockSessions() : sample).find((x) => x.meta.id === id);
@@ -266,7 +411,7 @@
     }
   }
 
-  const handlers = { rtEvent: [], rtStatus: [], updateProgress: [] };
+  const handlers = { rtEvent: [], rtStatus: [], updateProgress: [], analysisProgress: [] };
 
   if (native) {
     listen("rt-event", (payload) => handlers.rtEvent.forEach((cb) => cb(payload)))
@@ -276,6 +421,9 @@
     listen("update-progress", (payload) =>
       handlers.updateProgress.forEach((cb) => cb(payload))
     ).catch((e) => console.error("update-progress listen failed", e));
+    listen("analysis-progress", (payload) =>
+      handlers.analysisProgress.forEach((cb) => cb(payload))
+    ).catch((e) => console.error("analysis-progress listen failed", e));
   }
 
   window.SP = window.SP || {};
@@ -318,6 +466,11 @@
     deleteAllSessions: () => call("sessions_delete_all"),
     stats: () => call("sessions_stats"),
     searchSessions: (query) => call("sessions_search", { query }),
+    runAnalysis: ({ sessionId, language, turns }) =>
+      call("analysis_run", { sessionId, language, turns }),
+    attachAnalysis: (id, analysisReport) =>
+      call("session_attach_analysis", { id, analysisReport }),
+    testAsr: () => call("analysis_test_asr"),
     exportAll: () => call("sessions_export_all"),
     exportText: (id) => call("session_export_text", { id }),
     writeExport: (fileName, content) => call("write_export", { fileName, content }),
@@ -343,8 +496,11 @@
     // Only exposed by the browser mock so a design-preview page can drive the state machine.
     _emitRt: (payload) => handlers.rtEvent.forEach((cb) => cb(payload)),
     _emitStatus: (payload) => handlers.rtStatus.forEach((cb) => cb(payload)),
+    _emitAnalysisProgress: (payload) =>
+      handlers.analysisProgress.forEach((cb) => cb(payload)),
     onRtEvent: (cb) => handlers.rtEvent.push(cb),
     onRtStatus: (cb) => handlers.rtStatus.push(cb),
     onUpdateProgress: (cb) => handlers.updateProgress.push(cb),
+    onAnalysisProgress: (cb) => handlers.analysisProgress.push(cb),
   };
 })();

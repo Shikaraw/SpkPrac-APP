@@ -235,6 +235,119 @@
       )}
 
       ${section(
+        "set.sec_analysis",
+        "activity",
+        `<div class="setting-note">${esc(t("set.analysis_note"))}</div>` +
+          switchRow(
+            "sw-asr",
+            "set.asr_enabled",
+            "set.asr_enabled_desc",
+            s.asrEnabled
+          ) +
+          rowWide(
+            "set.asr_endpoint",
+            "set.asr_endpoint_desc",
+            `<input class="input" id="in-asr-ep" value="${esc(
+              s.asrEndpoint || ""
+            )}" placeholder="https://api.openai.com/v1" />`
+          ) +
+          rowWide(
+            "set.asr_model",
+            null,
+            `<input class="input" id="in-asr-model" value="${esc(
+              s.asrModel || "whisper-1"
+            )}" />`
+          ) +
+          rowWide(
+            "set.asr_key",
+            "set.asr_key_desc",
+            `<div class="row" style="gap:6px;width:100%">
+              <input class="input grow" id="in-asr-key" type="password" value="${esc(
+                s.asrKey || ""
+              )}" placeholder="${esc(t("set.asr_key_ph"))}" />
+              <button class="btn btn-sm" id="btn-test-asr">${icon("bolt", 13)}<span>${esc(
+              t("set.test")
+            )}</span></button>
+            </div>
+            <span class="test-result" id="asr-test-result"></span>`
+          ) +
+          switchRow(
+            "sw-grammar",
+            "set.grammar_enabled",
+            "set.grammar_enabled_desc",
+            s.grammarEnabled
+          ) +
+          row(
+            "set.pron_provider",
+            "set.pron_provider_desc",
+            segmented(
+              "seg-pron",
+              [
+                ["off", t("set.pron_off")],
+                ["azure", t("set.pron_azure")],
+                ["aliyun", t("set.pron_aliyun")],
+              ],
+              s.pronProvider || "off"
+            )
+          ) +
+          `<div id="pron-azure" class="stack" style="gap:0${
+            String(s.pronProvider || "off").toLowerCase() === "azure"
+              ? ""
+              : ";display:none"
+          }">` +
+          rowWide(
+            "set.pron_azure_key",
+            null,
+            `<input class="input" id="in-azure-key" type="password" value="${esc(
+              s.azureKey || ""
+            )}" placeholder="${esc(t("set.pron_azure_key_ph"))}" />`
+          ) +
+          rowWide(
+            "set.pron_azure_region",
+            null,
+            `<input class="input" id="in-azure-region" value="${esc(
+              s.azureRegion || "eastasia"
+            )}" placeholder="eastasia" />`
+          ) +
+          `</div>` +
+          `<div id="pron-aliyun" class="stack" style="gap:0${
+            String(s.pronProvider || "off").toLowerCase() === "aliyun"
+              ? ""
+              : ";display:none"
+          }">` +
+          rowWide(
+            "set.aliyun_appkey",
+            null,
+            `<input class="input" id="in-aliyun-appkey" value="${esc(
+              s.aliyunAppKey || ""
+            )}" placeholder="nls appkey" />`
+          ) +
+          rowWide(
+            "set.aliyun_ak_id",
+            null,
+            `<input class="input" id="in-aliyun-ak-id" value="${esc(
+              s.aliyunAccessKeyId || ""
+            )}" placeholder="LTAI…" />`
+          ) +
+          rowWide(
+            "set.aliyun_ak_secret",
+            null,
+            `<input class="input" id="in-aliyun-ak-secret" type="password" value="${esc(
+              s.aliyunAccessKeySecret || ""
+            )}" placeholder="AccessKey Secret" />`
+          ) +
+          rowWide(
+            "set.aliyun_region",
+            null,
+            `<input class="input" id="in-aliyun-region" value="${esc(
+              s.aliyunRegion || "cn-shanghai"
+            )}" placeholder="cn-shanghai" />`
+          ) +
+          `<div class="setting-note">${esc(t("set.pron_aliyun_note"))}</div>` +
+          `</div>`
+      )}
+
+      ${section(
         "set.sec_appearance",
         "sparkles",
         row("set.theme", null, segmented(
@@ -517,6 +630,71 @@
     bindInput("in-text-ep", "textEndpoint");
     bindInput("in-text-model", "textModel");
     bindInput("in-clone-ep", "cloneEndpoint");
+
+    // speech analysis (spec v1.4.0 §2): all optional, saved through the same debounced patch path
+    bindInput("in-asr-ep", "asrEndpoint");
+    bindInput("in-asr-model", "asrModel");
+    bindInput("in-asr-key", "asrKey");
+    bindInput("in-azure-key", "azureKey");
+    bindInput("in-azure-region", "azureRegion");
+    bindInput("in-aliyun-appkey", "aliyunAppKey");
+    bindInput("in-aliyun-ak-id", "aliyunAccessKeyId");
+    bindInput("in-aliyun-ak-secret", "aliyunAccessKeySecret");
+    bindInput("in-aliyun-region", "aliyunRegion");
+
+    const syncPronBlocks = (provider) => {
+      const azure = content.querySelector("#pron-azure");
+      const aliyun = content.querySelector("#pron-aliyun");
+      if (azure) azure.style.display = provider === "azure" ? "" : "none";
+      if (aliyun) aliyun.style.display = provider === "aliyun" ? "" : "none";
+    };
+    bindSegmented(content, "seg-pron", (value) => {
+      save({ pronProvider: value });
+      syncPronBlocks(value);
+    });
+    bindSwitch(
+      content,
+      "sw-asr",
+      () => SP.store.settings.asrEnabled,
+      (value) => save({ asrEnabled: value })
+    );
+    bindSwitch(
+      content,
+      "sw-grammar",
+      () => SP.store.settings.grammarEnabled,
+      (value) => save({ grammarEnabled: value })
+    );
+
+    // ASR probe: sends 0.5 s of silence and reports the server verdict (spec §8 optional button).
+    const asrTestBtn = content.querySelector("#btn-test-asr");
+    const asrTestResult = content.querySelector("#asr-test-result");
+    asrTestBtn.addEventListener("click", async () => {
+      asrTestBtn.disabled = true;
+      asrTestResult.className = "test-result";
+      asrTestResult.innerHTML = `<span class="spinner"></span><span class="faint">${esc(
+        t("set.testing")
+      )}</span>`;
+      try {
+        // The text fields save through a debounce; flush them first so Rust tests what is on screen.
+        await save({
+          asrEnabled: SP.store.settings.asrEnabled,
+          asrEndpoint: (content.querySelector("#in-asr-ep").value || "").trim(),
+          asrModel: (content.querySelector("#in-asr-model").value || "").trim(),
+          asrKey: (content.querySelector("#in-asr-key").value || "").trim(),
+        });
+        await SP.api.testAsr();
+        asrTestResult.className = "test-result ok";
+        asrTestResult.innerHTML = `${icon("check", 14)}<span>${esc(t("set.test_ok"))}</span>`;
+      } catch (e) {
+        asrTestResult.className = "test-result bad";
+        const msg = String((e && e.message) || e).slice(0, 90);
+        asrTestResult.innerHTML = `${icon("alert", 14)}<span>${esc(
+          t("set.test_fail")
+        )}: ${esc(msg)}</span>`;
+      } finally {
+        asrTestBtn.disabled = false;
+      }
+    });
 
     // The preset dropdown only exists for the realtime model: re-render when that flips.
     const rtModelInput = content.querySelector("#in-rt-model");

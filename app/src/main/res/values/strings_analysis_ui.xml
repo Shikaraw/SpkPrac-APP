@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v1.4.0 语音分析（ASR / 语法检查 / 发音评测）界面文案。
+  values/ 为默认语言（中文），values-en/ 为英文，两边的 key 必须一一对应。
+-->
+<resources>
+
+    <!-- ==================== 设置页「语音分析」分组 ==================== -->
+    <string name="ana_sec_title">语音分析</string>
+    <string name="ana_sec_desc">会话结束后统一分析这段语音：转写、语法问题与发音评分。未启用的能力不会发起任何请求。</string>
+
+    <!-- ASR -->
+    <string name="ana_asr_section">语音识别（ASR）</string>
+    <string name="ana_asr_enabled">启用独立语音识别</string>
+    <string name="ana_asr_enabled_desc">用专门的转写服务重新识别每一轮，通常比实时转写更准</string>
+    <string name="ana_asr_endpoint">转写接口地址</string>
+    <string name="ana_asr_endpoint_hint">如 https://api.openai.com/v1/audio/transcriptions；只填域名会自动补全路径</string>
+    <string name="ana_asr_model">转写模型名</string>
+    <string name="ana_asr_model_hint">例如 whisper-1</string>
+    <string name="ana_asr_key">转写服务 Key</string>
+    <string name="ana_asr_key_hint">留空则使用上面的 API Key</string>
+
+    <!-- 语法 -->
+    <string name="ana_grammar_section">语法检查</string>
+    <string name="ana_grammar_enabled">启用语法检查</string>
+    <string name="ana_grammar_desc">使用上面的文本模型配置（接口地址、模型与 API Key），一次请求分析全部句子</string>
+
+    <!-- 发音评测 -->
+    <string name="ana_pron_section">发音评测</string>
+    <string name="ana_pron_provider">评测服务</string>
+    <string name="ana_pron_off">关闭</string>
+    <string name="ana_pron_azure">Azure 语音</string>
+    <string name="ana_pron_aliyun">阿里云</string>
+    <string name="ana_pron_limit_hint">单轮音频超过 30 秒会跳过发音评测，不影响其它分析</string>
+    <string name="ana_azure_key">Azure 订阅密钥</string>
+    <string name="ana_azure_region">Azure 区域</string>
+    <string name="ana_azure_region_hint">如 eastasia、eastus、japaneast</string>
+    <string name="ana_aliyun_appkey">项目 AppKey</string>
+    <string name="ana_aliyun_ak_id">AccessKeyId</string>
+    <string name="ana_aliyun_ak_secret">AccessKeySecret</string>
+    <string name="ana_aliyun_region">服务地域</string>
+    <string name="ana_aliyun_region_hint">如 cn-shanghai</string>
+    <string name="ana_aliyun_hint">阿里云评测为实验性功能；调用失败时该轮会记录可读的错误原因</string>
+
+    <!-- 测试连接 -->
+    <string name="ana_test_button">测试连接</string>
+    <string name="ana_testing">测试中…</string>
+    <string name="ana_test_ok">✓ 连接正常</string>
+    <string name="ana_test_unauthorized">✗ 鉴权失败，请检查 Key 与服务区域</string>
+    <string name="ana_test_timeout">✗ 连接超时，请检查网络与接口地址</string>
+    <string name="ana_test_failed_fmt">✗ 测试失败：%1$s</string>
+    <string name="ana_test_not_configured">请先填写接口地址与 Key</string>
+
+    <!-- ==================== 详情页「语音分析」卡片 ==================== -->
+    <string name="ana_card_title">语音分析</string>
+    <string name="ana_status_done">已完成</string>
+    <string name="ana_status_partial">部分完成</string>
+    <string name="ana_status_off">未启用</string>
+    <string name="ana_status_running">正在分析…</string>
+    <string name="ana_status_running_hint">可以随时离开，结果会保存在这条会话里</string>
+    <string name="ana_status_pending">暂无分析结果</string>
+    <string name="ana_status_pending_hint">若这条会话刚刚结束，分析可能仍在后台进行，稍后重新打开即可查看。旧版本的会话不会重新分析。</string>
+
+    <string name="ana_summary_avg_score">平均发音 %1$d 分</string>
+    <string name="ana_summary_wpm_words">平均语速 %1$d 词/分</string>
+    <string name="ana_summary_wpm_chars">平均语速 %1$d 字/分</string>
+    <string name="ana_summary_pauses">总停顿 %1$d 次</string>
+
+    <string name="ana_turn_fmt">第 %1$d 轮</string>
+    <string name="ana_turn_no_text">该轮没有识别到文本</string>
+    <string name="ana_grammar_heading">语法</string>
+    <string name="ana_no_grammar_issues">未发现语法问题</string>
+    <string name="ana_pron_heading">发音</string>
+    <string name="ana_pron_score_fmt">%1$d 分</string>
+    <string name="ana_pron_detail_fmt">准确 %1$d · 流利 %2$d · 完整 %3$d</string>
+    <string name="ana_severity_1">轻微建议</string>
+    <string name="ana_severity_2">明显错误</string>
+    <string name="ana_severity_3">影响理解</string>
+    <string name="ana_filler_fmt">填充词 %1$d 次</string>
+    <string name="ana_pause_fmt">停顿 %1$d 次 · %2$s</string>
+
+    <string name="ana_asr_error_fmt">语音识别失败，已改用实时转写：%1$s</string>
+    <string name="ana_pron_error_fmt">发音评测失败：%1$s</string>
+    <string name="ana_pron_error_too_long">该轮音频超过 30 秒，已跳过发音评测</string>
+
+    <string name="ana_empty">本次会话没有可分析的语音内容</string>
+    <string name="ana_off_hint">未启用任何语音分析能力。可在「设置 → 语音分析」中开启语音识别、语法检查或发音评测。</string>
+
+    <!-- ==================== 无障碍 ==================== -->
+    <string name="ana_a11y_turn_fmt">第 %1$d 轮分析</string>
+    <string name="ana_a11y_score_fmt">发音总分 %1$d 分</string>
+    <string name="ana_a11y_word_fmt">%1$s，%2$d 分</string>
+    <string name="ana_a11y_word_error_fmt">%1$s，发音错误</string>
+    <string name="ana_a11y_issue_fmt">原句 %1$s，改成 %2$s，%3$s</string>
+
+</resources>

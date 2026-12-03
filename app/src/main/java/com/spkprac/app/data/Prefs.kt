@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -32,6 +33,27 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
  */
 enum class AudioRoute { AUTO, SPEAKER, EARPIECE, WIRED_HEADSET, BLUETOOTH, USB }
 enum class CaptionSize { SMALL, MEDIUM, LARGE }
+
+/**
+ * Allowed values of [AppSettings.pronProvider] (v1.4.0 spec §2/§5).
+ *
+ * Deliberately plain `String` values instead of an enum: the field is persisted as a string and the
+ * spec fixes the exact wire values ("off"/"azure"/"aliyun"); [AppSettings.pronProvider] stays a
+ * String so unknown values written by a future version degrade instead of crashing.
+ */
+object PronProviders {
+    const val OFF = "off"
+    const val AZURE = "azure"
+    const val ALIYUN = "aliyun"
+
+    val values = listOf(OFF, AZURE, ALIYUN)
+
+    /** Normalises anything unknown to [OFF] so the orchestration never sees a phantom provider. */
+    fun normalize(raw: String?): String {
+        val value = raw?.trim()?.lowercase(Locale.US).orEmpty()
+        return if (value in values) value else OFF
+    }
+}
 
 data class AppSettings(
     val apiKey: String = "",
@@ -76,7 +98,23 @@ data class AppSettings(
     // ---- updates ----
     val autoCheckUpdate: Boolean = true,
     val updateProxy: Boolean = true,
-    val lastUpdateCheckAt: Long = 0L
+    val lastUpdateCheckAt: Long = 0L,
+    // ---- v1.4.0 voice analysis (spec §2; field names are the contract shared with PC) ----
+    val asrEnabled: Boolean = false,
+    /** `https://host/v1/audio/transcriptions` or just the base URL (suffix is appended). */
+    val asrEndpoint: String = "",
+    val asrModel: String = "whisper-1",
+    /** Empty → fall back to [apiKey]. */
+    val asrKey: String = "",
+    val grammarEnabled: Boolean = false,
+    /** off / azure / aliyun (spec §2/§5). */
+    val pronProvider: String = "off",
+    val azureKey: String = "",
+    val azureRegion: String = "eastasia",
+    val aliyunAppKey: String = "",
+    val aliyunAccessKeyId: String = "",
+    val aliyunAccessKeySecret: String = "",
+    val aliyunRegion: String = "cn-shanghai"
 ) {
     companion object {
         const val DEFAULT_RT_ENDPOINT =
@@ -106,6 +144,13 @@ data class AppSettings(
         )
     }
 }
+
+/**
+ * True when at least one v1.4.0 analysis stage is configured. When false the engine must not make
+ * any extra network request and must not even record a report (spec §0/§9).
+ */
+val AppSettings.analysisEnabled: Boolean
+    get() = asrEnabled || grammarEnabled || PronProviders.normalize(pronProvider) != PronProviders.OFF
 
 class SettingsRepository(private val context: Context) {
 
@@ -147,6 +192,19 @@ class SettingsRepository(private val context: Context) {
         val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
         val updateProxy = booleanPreferencesKey("update_proxy")
         val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
+        // v1.4.0 voice analysis (spec §2)
+        val asrEnabled = booleanPreferencesKey("asr_enabled")
+        val asrEndpoint = stringPreferencesKey("asr_endpoint")
+        val asrModel = stringPreferencesKey("asr_model")
+        val asrKey = stringPreferencesKey("asr_key")
+        val grammarEnabled = booleanPreferencesKey("grammar_enabled")
+        val pronProvider = stringPreferencesKey("pron_provider")
+        val azureKey = stringPreferencesKey("azure_key")
+        val azureRegion = stringPreferencesKey("azure_region")
+        val aliyunAppKey = stringPreferencesKey("aliyun_app_key")
+        val aliyunAccessKeyId = stringPreferencesKey("aliyun_access_key_id")
+        val aliyunAccessKeySecret = stringPreferencesKey("aliyun_access_key_secret")
+        val aliyunRegion = stringPreferencesKey("aliyun_region")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -187,7 +245,19 @@ class SettingsRepository(private val context: Context) {
             bargeIn = p[K.bargeIn] ?: true,
             autoCheckUpdate = p[K.autoCheckUpdate] ?: true,
             updateProxy = p[K.updateProxy] ?: true,
-            lastUpdateCheckAt = p[K.lastUpdateCheckAt] ?: 0L
+            lastUpdateCheckAt = p[K.lastUpdateCheckAt] ?: 0L,
+            asrEnabled = p[K.asrEnabled] ?: false,
+            asrEndpoint = p[K.asrEndpoint] ?: "",
+            asrModel = p[K.asrModel] ?: "whisper-1",
+            asrKey = p[K.asrKey] ?: "",
+            grammarEnabled = p[K.grammarEnabled] ?: false,
+            pronProvider = p[K.pronProvider] ?: "off",
+            azureKey = p[K.azureKey] ?: "",
+            azureRegion = p[K.azureRegion] ?: "eastasia",
+            aliyunAppKey = p[K.aliyunAppKey] ?: "",
+            aliyunAccessKeyId = p[K.aliyunAccessKeyId] ?: "",
+            aliyunAccessKeySecret = p[K.aliyunAccessKeySecret] ?: "",
+            aliyunRegion = p[K.aliyunRegion] ?: "cn-shanghai"
         )
     }
 
@@ -245,6 +315,19 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoCheckUpdate(v: Boolean) = set(K.autoCheckUpdate, v)
     suspend fun setUpdateProxy(v: Boolean) = set(K.updateProxy, v)
     suspend fun setLastUpdateCheckAt(v: Long) = set(K.lastUpdateCheckAt, v)
+    // ---- v1.4.0 voice analysis (spec §2) ----
+    suspend fun setAsrEnabled(v: Boolean) = set(K.asrEnabled, v)
+    suspend fun setAsrEndpoint(v: String) = set(K.asrEndpoint, v)
+    suspend fun setAsrModel(v: String) = set(K.asrModel, v)
+    suspend fun setAsrKey(v: String) = set(K.asrKey, v)
+    suspend fun setGrammarEnabled(v: Boolean) = set(K.grammarEnabled, v)
+    suspend fun setPronProvider(v: String) = set(K.pronProvider, v)
+    suspend fun setAzureKey(v: String) = set(K.azureKey, v)
+    suspend fun setAzureRegion(v: String) = set(K.azureRegion, v)
+    suspend fun setAliyunAppKey(v: String) = set(K.aliyunAppKey, v)
+    suspend fun setAliyunAccessKeyId(v: String) = set(K.aliyunAccessKeyId, v)
+    suspend fun setAliyunAccessKeySecret(v: String) = set(K.aliyunAccessKeySecret, v)
+    suspend fun setAliyunRegion(v: String) = set(K.aliyunRegion, v)
 
     /** Wipe every stored preference (settings only; session history lives elsewhere). */
     suspend fun clearAll() {

@@ -214,6 +214,16 @@ fun SessionScreen(
         ) {
             SessionHeader(ui = ui, cfg = cfg, orbState = orb)
 
+            // v1.4.0 spec §8.3: make the post-session analysis visible without blocking anything.
+            // It keeps running (app scope) even if the user leaves this screen right away.
+            AnimatedVisibility(
+                visible = ui.analysisRunning,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                AnalysisRunningBanner(modifier = Modifier.padding(horizontal = 16.dp))
+            }
+
             Box(Modifier.weight(1f)) {
                 if (ui.messages.isEmpty() && ui.liveUser.isBlank() && ui.liveAgent.isBlank()) {
                     Stage(ui = ui, orbState = orb, mode = cfg.mode, onRetry = vm::retry)
@@ -278,6 +288,46 @@ fun SessionScreen(
 }
 
 /* ---------------------------------------------------------------- header */
+
+/**
+ * Non-blocking「正在分析…」banner shown while the v1.4.0 analysis pipeline runs (spec §8.3). The
+ * result is persisted into this session by the ViewModel, so the user may leave at any time.
+ */
+@Composable
+private fun AnalysisRunningBanner(modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.ana_status_running)
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(50),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(
+                Modifier.size(13.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    stringResource(R.string.ana_status_running_hint),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SessionHeader(ui: Ui, cfg: SessionStartConfig, orbState: OrbState) {

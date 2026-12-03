@@ -178,6 +178,12 @@
   let smoothedLevel = 0;
   let reportBase = null;
   let savePromise = null;
+  // v1.4.0 speech analysis: per-turn PCM is buffered in memory only while something is configured.
+  let analysisOn = false;
+  let analysisTurns = new Map(); // user message id -> [Uint8Array] PCM16 frames
+  let pendingSegments = []; // completed segments ({chunks, at}) waiting for their transcript
+  let liveSegment = null; // {chunks, at} of the segment currently being spoken
+  const SEGMENT_MAX_AGE_MS = 30_000; // drop audio that never got a transcript (e.g. barge-in)
 
   // ------------------------------------------------------------------ helpers
   function str(key, vars) {
@@ -276,6 +282,13 @@
     savePromise = null;
     msgSeq = 0;
 
+    // Spec v1.4.0 §1: only buffer audio when the user configured at least one capability, so an
+    // unconfigured app behaves exactly as before (no extra memory, no extra requests).
+    analysisOn = !!(SP.analysis && SP.analysis.enabled().any);
+    analysisTurns = new Map();
+    pendingSegments = [];
+    liveSegment = null;
+
     update(
       Object.assign(blankUi(), {
         status: "CONNECTING",
@@ -339,8 +352,13 @@
         break;
 
       case "speechStarted":
+        startSpeechSegment();
         // The server heard the user over the assistant: barge in when allowed.
         if (settings.bargeIn && responseActive && !ended) bargeIn();
+        break;
+
+      case "speechStopped":
+        closeSpeechSegment();
         break;
 
       case "userTranscriptDelta":
@@ -433,6 +451,7 @@
       outputDeviceId: settings.outputDeviceId || undefined,
       gain: settings.micGain,
       onFrame: (b64) => transmitMicFrame(b64),
+      onPcm: analysisOn ? (pcm) => tapPcm(pcm) : undefined,
       onLevel: (lvl) => {
         rawLevel = lvl;
       },
@@ -465,6 +484,63 @@
     SP.rt.sendAudio(base64);
   }
 
+  // ------------------------------------------------------------------ analysis audio (v1.4.0)
+
+  /** Opens a per-turn PCM segment; only called for real speech (server VAD or push-to-talk). */
+  function startSpeechSegment() {
+    if (!analysisOn) return;
+    closeSpeechSegment();
+    liveSegment = { chunks: [], at: Date.now() };
+  }
+
+  function closeSpeechSegment() {
+    if (!analysisOn) return;
+    const segment = liveSegment;
+    liveSegment = null;
+    if (segment && segment.chunks.length) pendingSegments.push(segment);
+  }
+
+  /** Audio tap: runs for every 100 ms capture frame, independent of the transmit gate. */
+  function tapPcm(pcm) {
+    if (!analysisOn || ended || !liveSegment || !pcm) return;
+    liveSegment.chunks.push(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+  }
+
+  /** Pairs a finished transcript with its audio segment; a typed message has no audio. */
+  function takeSegment() {
+    if (!analysisOn) return null;
+    const now = Date.now();
+    while (pendingSegments.length && now - pendingSegments[0].at > SEGMENT_MAX_AGE_MS) {
+      pendingSegments.shift();
+    }
+    const segment = pendingSegments.shift();
+    return segment ? segment.chunks : null;
+  }
+
+  /** Builds the IPC payload and starts the Rust analysis run in the background (never blocks). */
+  function startAnalysis(stored) {
+    if (!analysisOn || !SP.analysis) return;
+    const turns = [];
+    stored.messages.forEach((message) => {
+      if (message.role !== "USER" || message.kind !== "normal") return;
+      turns.push({
+        turn: turns.length + 1,
+        text: message.text,
+        pcmBase64: SP.analysis.encodePcm(analysisTurns.get(message.id) || []),
+        sampleRate: 16000,
+      });
+    });
+    if (!turns.length) return;
+    SP.ui.toast(t("analysis.running"));
+    SP.analysis
+      .start({
+        sessionId: stored.meta.id,
+        language: stored.meta.language || settings.asrLang || "",
+        turns,
+      })
+      .catch(() => {});
+  }
+
   function replayRecentContext() {
     ui.messages
       .filter((m) => m.kind === "normal")
@@ -478,6 +554,8 @@
   function onUserTranscript(evt) {
     const text = (evt.transcript || "").trim();
     if (!text) {
+      // A speech segment the server could not transcribe must not be paired with the next turn.
+      takeSegment();
       update({ liveUser: "" });
       return;
     }
@@ -486,6 +564,7 @@
       update({ liveUser: "" });
       return;
     }
+    if (analysisOn) analysisTurns.set(id, takeSegment());
     const message = {
       id,
       role: "USER",
@@ -649,6 +728,7 @@
     if (!settings || settings.vadMode !== "PTT") return;
     if (settings.bargeIn && responseActive) bargeIn();
     pttBytes = 0;
+    startSpeechSegment();
     update({ pttActive: true });
     applyTransmitMode();
     SP.rt.clearAudioBuffer();
@@ -657,6 +737,7 @@
   function pttUp() {
     if (!settings || settings.vadMode !== "PTT") return;
     if (!ui.pttActive) return;
+    closeSpeechSegment();
     update({ pttActive: false });
     applyTransmitMode();
     const captured = pttBytes;
@@ -767,6 +848,7 @@
   async function endSession(generateReportIfEnabled) {
     if (ended) return;
     ended = true;
+    closeSpeechSegment();
     const cfg = config;
     const messages = ui.messages.slice();
     const durationMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : 0;
@@ -808,6 +890,10 @@
       messages.some((m) => m.role === "USER");
 
     if (shouldReport) await generateReport(cfg, messages, stored);
+
+    // Spec v1.4.0: runs after the session JSON is safely on disk, so saving and the report are
+    // never blocked by the analysis providers. The webview only hands over in-memory PCM.
+    startAnalysis(stored);
   }
 
   async function generateReport(cfg, messages, fallbackBase) {

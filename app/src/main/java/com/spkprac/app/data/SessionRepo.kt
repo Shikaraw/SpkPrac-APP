@@ -45,6 +45,25 @@ class SessionRepo(private val context: Context) {
         File(dir(), "${session.meta.id}.json").writeText(json.encodeToString(StoredSession.serializer(), session))
     }
 
+    /**
+     * v1.4.0: writes the analysis result into an existing session file without touching any other
+     * field. Returns false when the session file disappeared (or cannot be parsed) — analysis is
+     * best-effort and must never crash or resurrect a deleted session. Older session files without
+     * an `analysis` key are read fine thanks to the nullable default on [StoredSession.analysis].
+     */
+    suspend fun saveAnalysis(id: String, report: AnalysisReport): Boolean = withContext(Dispatchers.IO) {
+        if (id.isEmpty()) return@withContext false
+        val file = File(dir(), "$id.json")
+        if (!file.exists()) return@withContext false
+        runCatching {
+            val session = json.decodeFromString(StoredSession.serializer(), file.readText())
+            file.writeText(
+                json.encodeToString(StoredSession.serializer(), session.copy(analysis = report))
+            )
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         File(dir(), "$id.json").delete()
     }

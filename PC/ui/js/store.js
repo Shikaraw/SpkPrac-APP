@@ -5,7 +5,7 @@
   const listeners = [];
   const state = {
     settings: null,
-    info: { version: "1.3.0", dataDir: "", sessionsDir: "", platform: "windows" },
+    info: { version: "1.4.0", dataDir: "", sessionsDir: "", platform: "windows" },
     voices: [],
   };
 
@@ -110,6 +110,18 @@
       cloneEndpoint:
         "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/audio/tts/customization",
       clonedVoices: [],
+      asrEnabled: false,
+      asrEndpoint: "",
+      asrModel: "whisper-1",
+      asrKey: "",
+      grammarEnabled: false,
+      pronProvider: "off",
+      azureKey: "",
+      azureRegion: "eastasia",
+      aliyunAppKey: "",
+      aliyunAccessKeyId: "",
+      aliyunAccessKeySecret: "",
+      aliyunRegion: "cn-shanghai",
     };
     Object.keys(defaults).forEach((key) => {
       if (state.settings[key] === undefined || state.settings[key] === null) {

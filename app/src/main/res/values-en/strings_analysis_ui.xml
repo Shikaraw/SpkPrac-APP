@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v1.4.0 speech-analysis UI copy (ASR / grammar checking / pronunciation assessment).
+  English counterpart of values/strings_analysis_ui.xml; keys must match one to one.
+-->
+<resources>
+
+    <!-- ==================== Settings: speech analysis group ==================== -->
+    <string name="ana_sec_title">Speech analysis</string>
+    <string name="ana_sec_desc">When a session ends, the audio is analysed once for transcription, grammar issues and pronunciation scores. Disabled capabilities send no requests at all.</string>
+
+    <!-- ASR -->
+    <string name="ana_asr_section">Speech recognition (ASR)</string>
+    <string name="ana_asr_enabled">Use a dedicated ASR service</string>
+    <string name="ana_asr_enabled_desc">Re-transcribe every turn with a proper transcription service, usually more accurate than the live transcript</string>
+    <string name="ana_asr_endpoint">Transcription endpoint</string>
+    <string name="ana_asr_endpoint_hint">e.g. https://api.openai.com/v1/audio/transcriptions; a bare host gets the path appended</string>
+    <string name="ana_asr_model">Transcription model</string>
+    <string name="ana_asr_model_hint">e.g. whisper-1</string>
+    <string name="ana_asr_key">Transcription key</string>
+    <string name="ana_asr_key_hint">Leave empty to reuse the API key above</string>
+
+    <!-- Grammar -->
+    <string name="ana_grammar_section">Grammar check</string>
+    <string name="ana_grammar_enabled">Enable grammar checking</string>
+    <string name="ana_grammar_desc">Uses the text model configuration above (endpoint, model and API key) in a single request for all sentences</string>
+
+    <!-- Pronunciation -->
+    <string name="ana_pron_section">Pronunciation assessment</string>
+    <string name="ana_pron_provider">Assessment service</string>
+    <string name="ana_pron_off">Off</string>
+    <string name="ana_pron_azure">Azure Speech</string>
+    <string name="ana_pron_aliyun">Alibaba Cloud</string>
+    <string name="ana_pron_limit_hint">Turns longer than 30 seconds skip pronunciation scoring; the rest of the analysis still runs</string>
+    <string name="ana_azure_key">Azure subscription key</string>
+    <string name="ana_azure_region">Azure region</string>
+    <string name="ana_azure_region_hint">e.g. eastasia, eastus, japaneast</string>
+    <string name="ana_aliyun_appkey">Project AppKey</string>
+    <string name="ana_aliyun_ak_id">AccessKeyId</string>
+    <string name="ana_aliyun_ak_secret">AccessKeySecret</string>
+    <string name="ana_aliyun_region">Service region</string>
+    <string name="ana_aliyun_region_hint">e.g. cn-shanghai</string>
+    <string name="ana_aliyun_hint">Alibaba Cloud assessment is experimental; a failed call records a readable reason for that turn</string>
+
+    <!-- Connection test -->
+    <string name="ana_test_button">Test connection</string>
+    <string name="ana_testing">Testing…</string>
+    <string name="ana_test_ok">✓ Connection OK</string>
+    <string name="ana_test_unauthorized">✗ Authentication failed — check the key and service region</string>
+    <string name="ana_test_timeout">✗ Timed out — check the network and endpoint</string>
+    <string name="ana_test_failed_fmt">✗ Test failed: %1$s</string>
+    <string name="ana_test_not_configured">Fill in the endpoint and key first</string>
+
+    <!-- ==================== Detail page: analysis card ==================== -->
+    <string name="ana_card_title">Speech analysis</string>
+    <string name="ana_status_done">Completed</string>
+    <string name="ana_status_partial">Partially completed</string>
+    <string name="ana_status_off">Not enabled</string>
+    <string name="ana_status_running">Analysing…</string>
+    <string name="ana_status_running_hint">You can leave any time — the result is saved with this session</string>
+    <string name="ana_status_pending">No analysis result yet</string>
+    <string name="ana_status_pending_hint">If this session just ended, the analysis may still be running in the background — reopen it in a moment. Sessions from older versions are not re-analysed.</string>
+
+    <string name="ana_summary_avg_score">Avg pronunciation %1$d</string>
+    <string name="ana_summary_wpm_words">Avg speed %1$d wpm</string>
+    <string name="ana_summary_wpm_chars">Avg speed %1$d chars/min</string>
+    <string name="ana_summary_pauses">Total pauses %1$d</string>
+
+    <string name="ana_turn_fmt">Turn %1$d</string>
+    <string name="ana_turn_no_text">No text recognised for this turn</string>
+    <string name="ana_grammar_heading">Grammar</string>
+    <string name="ana_no_grammar_issues">No grammar issues found</string>
+    <string name="ana_pron_heading">Pronunciation</string>
+    <string name="ana_pron_score_fmt">%1$d pts</string>
+    <string name="ana_pron_detail_fmt">Accuracy %1$d · Fluency %2$d · Completeness %3$d</string>
+    <string name="ana_severity_1">Minor suggestion</string>
+    <string name="ana_severity_2">Clear mistake</string>
+    <string name="ana_severity_3">Hurts comprehension</string>
+    <string name="ana_filler_fmt">%1$d filler words</string>
+    <string name="ana_pause_fmt">%1$d pauses · %2$s</string>
+
+    <string name="ana_asr_error_fmt">Speech recognition failed, using the live transcript: %1$s</string>
+    <string name="ana_pron_error_fmt">Pronunciation assessment failed: %1$s</string>
+    <string name="ana_pron_error_too_long">Audio over 30 seconds — pronunciation scoring skipped for this turn</string>
+
+    <string name="ana_empty">This session has no speech to analyse</string>
+    <string name="ana_off_hint">No speech analysis is enabled. Turn on speech recognition, grammar checking or pronunciation assessment in Settings → Speech analysis.</string>
+
+    <!-- ==================== Accessibility ==================== -->
+    <string name="ana_a11y_turn_fmt">Analysis of turn %1$d</string>
+    <string name="ana_a11y_score_fmt">Overall pronunciation %1$d points</string>
+    <string name="ana_a11y_word_fmt">%1$s, %2$d points</string>
+    <string name="ana_a11y_word_error_fmt">%1$s, pronunciation error</string>
+    <string name="ana_a11y_issue_fmt">Original %1$s, should be %2$s, %3$s</string>
+
+</resources>

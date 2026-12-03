@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
+use crate::analysis::AnalysisReport;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -52,6 +54,10 @@ pub struct StoredSession {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub report: Option<PracticeReport>,
+    /// Post-session speech analysis (spec v1.4.0 §7). Missing on sessions recorded before v1.4.0,
+    /// so the field must stay optional with a default or old files would fail to load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<AnalysisReport>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -113,6 +119,18 @@ pub fn save(app: &tauri::AppHandle, session: &StoredSession) -> Result<(), Strin
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Merges a finished analysis into the stored session (spec v1.4.0 §1: results are persisted with
+/// the session JSON). Kept separate from `save` so the webview never has to resend the transcript.
+pub fn attach_analysis(
+    app: &tauri::AppHandle,
+    id: &str,
+    report: AnalysisReport,
+) -> Result<(), String> {
+    let mut session = load(app, id).ok_or_else(|| "session not found".to_string())?;
+    session.analysis = Some(report);
+    save(app, &session)
 }
 
 pub fn delete(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
@@ -379,5 +397,99 @@ mod tests {
     fn snippet_returns_none_without_match() {
         assert!(make_snippet("hello", "world").is_none());
         assert!(make_snippet("hello", "").is_none());
+    }
+
+    #[test]
+    fn session_recorded_before_v14_still_loads() {
+        // Exactly the pre-1.4.0 shape: no `analysis` member at all (spec §9 backward compatibility).
+        let raw = r#"{
+            "meta": {"id":"s_old","mode":"CHAT","title":"old chat","language":"","createdAt":1,"durationMs":1000,"messageCount":1},
+            "messages": [{"id":"m1","role":"USER","text":"hello","ts":1,"kind":"normal"}],
+            "report": null
+        }"#;
+        let stored: StoredSession = serde_json::from_str(raw).unwrap();
+        assert!(stored.analysis.is_none());
+        // Re-saving such a session must not invent an analysis member.
+        let resaved = serde_json::to_value(&stored).unwrap();
+        assert!(resaved.get("analysis").is_none());
+    }
+
+    #[test]
+    fn analysis_roundtrips_with_spec_field_names() {
+        let report = crate::analysis::AnalysisReport {
+            status: "partial".into(),
+            created_at: 7,
+            turns: vec![crate::analysis::TurnAnalysis {
+                turn: 1,
+                text: "I go to school yesterday".into(),
+                asr_text: Some("I go to school yesterday".into()),
+                grammar: vec![crate::analysis::AnalysisIssue {
+                    turn: 1,
+                    original: "go".into(),
+                    corrected: "went".into(),
+                    issue_type: "tense".into(),
+                    explanation: "past tense".into(),
+                    severity: 2,
+                }],
+                pron: Some(crate::analysis::PronScore {
+                    provider: "azure".into(),
+                    overall: 88.0,
+                    accuracy: 85.5,
+                    fluency: 91.0,
+                    completeness: 100.0,
+                    words: vec![crate::analysis::WordScore {
+                        word: "school".into(),
+                        score: 70.0,
+                        error_type: "None".into(),
+                    }],
+                }),
+                duration_ms: 3000,
+                wpm: 120,
+                unit: "words".into(),
+                pause_count: 1,
+                pause_ms: 500,
+                filler_count: 0,
+                asr_error: None,
+                pron_error: Some("audio_too_long".into()),
+            }],
+            summary: None,
+            grammar_error: Some("HTTP 500".into()),
+        };
+
+        // Spec §7: PC JSON uses exactly these camelCase names.
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["turns"][0]["asrText"], "I go to school yesterday");
+        assert_eq!(value["turns"][0]["durationMs"], 3000);
+        assert_eq!(value["turns"][0]["pauseCount"], 1);
+        assert_eq!(value["turns"][0]["fillerCount"], 0);
+        assert_eq!(value["turns"][0]["grammar"][0]["type"], "tense");
+        assert_eq!(value["turns"][0]["pron"]["words"][0]["errorType"], "None");
+        assert_eq!(value["turns"][0]["pronError"], "audio_too_long");
+        assert_eq!(value["grammarError"], "HTTP 500");
+        assert_eq!(value["createdAt"], 7);
+
+        let session = StoredSession {
+            meta: SessionMeta {
+                id: "s_new".into(),
+                mode: "PRACTICE".into(),
+                title: "new".into(),
+                language: "en".into(),
+                created_at: 1,
+                duration_ms: 2000,
+                message_count: 1,
+            },
+            messages: Vec::new(),
+            report: None,
+            analysis: Some(report),
+        };
+        let json = serde_json::to_string(&session).unwrap();
+        let back: StoredSession = serde_json::from_str(&json).unwrap();
+        let analysis = back.analysis.expect("analysis survives the round trip");
+        assert_eq!(analysis.status, "partial");
+        assert_eq!(analysis.turns[0].grammar[0].issue_type, "tense");
+        assert_eq!(
+            analysis.turns[0].pron.as_ref().unwrap().words[0].error_type,
+            "None"
+        );
     }
 }
